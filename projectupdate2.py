@@ -1,4 +1,3 @@
-# Load the SemEval-2017 dataset from Google Drive
 !pip install --upgrade transformers
 !pip install -U transformers==4.41.2 huggingface_hub==0.23.0
 !pip install sympy==1.12
@@ -334,4 +333,3 @@ try:
 except Exception as e:
     print("\n Baseline results file not found or error:", e)
 print("\n Visualization complete!")
-
