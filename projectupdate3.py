@@ -1,3 +1,4 @@
+# # Installing the necessary libraries for Hugging Face, Machine Learning, and Data Handling
 !pip install transformers==4.41.2 datasets==2.19.1 accelerate==0.30.1 huggingface_hub==0.23.0
 !pip install numpy==1.26.4 scikit-learn pandas matplotlib seaborn
 import os, json, torch, random
@@ -16,7 +17,7 @@ from transformers import (
     TrainingArguments,
     EarlyStoppingCallback
 )
-# 2. REPRODUCIBILITY
+# setting the  seeds across all libraries to ensure reproducible results
 def set_seed(seed=42):
     random.seed(seed)
     np.random.seed(seed)
@@ -26,12 +27,15 @@ set_seed(42)
 # 3. LOAD DATA
 from google.colab import drive
 drive.mount('/content/drive')
+# Load dataset and drop any missing values immediately to prevent downstream errors
 file_path = "/content/drive/MyDrive/archive/semeval-2017-train.csv"
 df = pd.read_csv(file_path, sep="\t")[['text', 'label']].dropna()
-# label mapping
+# PyTorch requires labels to be sequential starting from 0.
+# Map sentiment: -1 (Negative) -> 0, 0 (Neutral) -> 1, 1 (Positive) -> 2
 df['label'] = df['label'].map({-1: 0, 0: 1, 1: 2})
+# 80/20 train-validation split
 train_df, val_df = train_test_split(df, test_size=0.2, random_state=42)
-# 4. BASELINE (TF-IDF)
+# baseline 
 vectorizer = TfidfVectorizer(max_features=5000)
 X_train = vectorizer.fit_transform(train_df['text'])
 X_val = vectorizer.transform(val_df['text'])
@@ -52,30 +56,33 @@ baseline_results = {
 }
 with open("/content/drive/MyDrive/baseline_results.json", "w") as f:
     json.dump(baseline_results, f, indent=4)
-# 5. HF DATASET
+#  Convert Pandas DataFrames to Hugging Face Dataset objects
 train_dataset = Dataset.from_pandas(train_df.reset_index(drop=True))
 val_dataset = Dataset.from_pandas(val_df.reset_index(drop=True))
-# 6. TOKENIZER + MODEL
+# loading the tokenizer and model
 MODEL_NAME = "bert-base-uncased"
 tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
+# Standardize text lengths: pad short sentences, truncate long ones to 128 tokens
 def tokenize(batch):
     return tokenizer(batch["text"], truncation=True, padding="max_length", max_length=128)
+
 train_dataset = train_dataset.map(tokenize, batched=True)
 val_dataset = val_dataset.map(tokenize, batched=True)
 train_dataset = train_dataset.rename_column("label", "labels")
 val_dataset = val_dataset.rename_column("label", "labels")
+# Convert python lists to PyTorch tensors so the model can process them
 train_dataset.set_format(type="torch", columns=["input_ids", "attention_mask", "labels"])
 val_dataset.set_format(type="torch", columns=["input_ids", "attention_mask", "labels"])
 model = AutoModelForSequenceClassification.from_pretrained(MODEL_NAME, num_labels=3)
-# 7. CLASS WEIGHTS
+#  calculating weights 
 class_weights = compute_class_weight(
     class_weight="balanced",
     classes=np.unique(train_df["label"]),
     y=train_df["label"]
 )
 class_weights = torch.tensor(class_weights, dtype=torch.float)
-# 8. CUSTOM TRAINER
 from torch.nn import CrossEntropyLoss
+# function to use our custom weighted loss function
 class WeightedTrainer(Trainer):
     def compute_loss(self, model, inputs, return_outputs=False):
         labels = inputs.get("labels")
@@ -84,7 +91,7 @@ class WeightedTrainer(Trainer):
         loss_fct = CrossEntropyLoss(weight=class_weights.to(model.device))
         loss = loss_fct(logits, labels)
         return (loss, outputs) if return_outputs else loss
-# 9. METRICS
+#calculate F1 and Accuracy 
 def compute_metrics(eval_pred):
     logits, labels = eval_pred
     preds = np.argmax(logits, axis=1)
@@ -92,7 +99,7 @@ def compute_metrics(eval_pred):
         "f1": f1_score(labels, preds, average="macro"),
         "accuracy": accuracy_score(labels, preds)
     }
-# 10. TRAINING CONFIG
+# TRAINING CONFIGURATION  
 training_args = TrainingArguments(
     output_dir="./results",
     learning_rate=2e-5,
@@ -108,7 +115,6 @@ training_args = TrainingArguments(
     fp16=torch.cuda.is_available(),
     report_to="none"
 )
-# 11. TRAIN
 trainer = WeightedTrainer(
     model=model,
     args=training_args,
